@@ -9,6 +9,12 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { fetchProfile, supabase } from "./supabase";
+import {
+  clearSessionActivity,
+  hasSessionIdledOut,
+  markSessionActive,
+  SESSION_IDLE_TICK_MS,
+} from "./sessionIdle";
 import type { Profile } from "./types";
 
 interface AuthContextValue {
@@ -38,7 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, nextSession) => {
+      (event, nextSession) => {
+        // A real sign-in starts a fresh idle window; a restored session must
+        // keep its previous timestamp so the 18-hour check still applies.
+        if (event === "SIGNED_IN" && nextSession) markSessionActive();
+        if (event === "SIGNED_OUT") clearSessionActivity();
         setSession(nextSession);
       },
     );
@@ -84,11 +94,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [userId]);
 
   const signOut = useCallback(async () => {
+    clearSessionActivity();
     await supabase.auth.signOut();
     setProfile(null);
     setProfileLoadedFor(null);
     setSession(null);
   }, []);
+
+  // Sign the user out after 18 hours without interacting with the site. The
+  // timestamp lives in localStorage so it also applies after the browser was
+  // closed, and a once-a-minute check catches tabs left open and idle.
+  useEffect(() => {
+    if (!userId) return;
+
+    if (hasSessionIdledOut()) {
+      void signOut();
+      return;
+    }
+
+    markSessionActive();
+
+    let lastPersistedAt = Date.now();
+
+    const signOutIfIdle = () => {
+      if (hasSessionIdledOut()) void signOut();
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastPersistedAt < SESSION_IDLE_TICK_MS) return;
+      lastPersistedAt = now;
+      markSessionActive(now);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      signOutIfIdle();
+      recordActivity();
+    };
+
+    const interval = window.setInterval(signOutIfIdle, SESSION_IDLE_TICK_MS);
+    window.addEventListener("pointerdown", recordActivity, { passive: true });
+    window.addEventListener("keydown", recordActivity);
+    window.addEventListener("touchstart", recordActivity, { passive: true });
+    window.addEventListener("scroll", recordActivity, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("pointerdown", recordActivity);
+      window.removeEventListener("keydown", recordActivity);
+      window.removeEventListener("touchstart", recordActivity);
+      window.removeEventListener("scroll", recordActivity);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [userId, signOut]);
 
   const value = useMemo(
     () => ({

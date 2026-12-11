@@ -143,6 +143,22 @@ http://localhost:5173/**
 http://127.0.0.1:5173/**
 ```
 
+### Session idle timeout
+
+By default a Supabase user session never expires: the browser keeps refreshing
+the access token, so users stay signed in forever. Supabase's server-side
+**Inactivity timeout** (Authentication → Sessions) is a Pro-plan feature, so
+this app also enforces an 18-hour idle limit in the browser via
+`src/lib/sessionIdle.ts`. The last-activity timestamp is kept in
+`localStorage`, checked on page load and whenever the tab becomes visible, and
+re-checked once a minute. Any pointer, keyboard, touch or scroll activity
+resets the clock.
+
+This is a UX guard, not a security boundary — a stolen refresh token can still
+be used directly against Supabase. On a Pro plan, also set
+**Authentication → Sessions → Inactivity timeout** to **18 hours** as a
+server-side backstop; the client guard can stay in place.
+
 Supabase stores the live email copy in the hosted project. The files in
 `supabase/templates/` are versioned copies. To apply them, either paste them in
 **Authentication → Email Templates** or push them with a scoped personal access
